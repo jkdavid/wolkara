@@ -1,0 +1,46 @@
+name: Build Wolkara iPhone IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-wolkara-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build and verify experimental IPA
+        run: |
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          bash tools/package_external_jit_ipa.sh Wolkara-StikDebug-unsigned.ipa
+          shasum -a 256 Wolkara-StikDebug-unsigned.ipa > Wolkara-StikDebug-unsigned.ipa.sha256
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wolkara-iPhone-IPA
+          path: |
+            Wolkara-StikDebug-unsigned.ipa
+            Wolkara-StikDebug-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Wolkara-build-logs
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 7
