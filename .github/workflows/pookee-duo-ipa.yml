@@ -19,20 +19,39 @@ jobs:
         run: brew install xcodegen
       - name: Build unsigned External JIT IPA
         env:
-          TOLKARA_SYSTEM_ROOTS: 'NO'
+          TOLKARA_SYSTEM_ROOTS: 'YES'
         run: |
           xcodebuild -version
           wolkaraforever/tools/package_ipa.sh "$PWD/WolkaraForever-Duo-unsigned.ipa"
           (cd addons && zip -qr ../WolkaraRoue.zip WolkaraRoue)
-          unzip -t WolkaraForever-Duo-unsigned.ipa
+          ipa=WolkaraForever-Duo-unsigned.ipa
+          unzip -tq "$ipa"
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          unzip -q "$ipa" -d "$stage"
+          app="$stage/Payload/TolkaraDiagnostics.app"
+          roots="$app/CompatibilityRootCertificates.plist"
+          test -s "$roots"
+          plutil -lint "$roots"
+          /usr/libexec/PlistBuddy -c 'Print :0' "$roots" >/dev/null
+          sdk=$(plutil -extract DTSDKName raw "$app/Info.plist")
+          test "$sdk" = iphoneos27.1
+          mode=$(plutil -extract TolkaraPreselectedExecutionMode raw "$app/Info.plist")
+          test "$mode" = external-jit
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -d "$app/PlugIns"
+          codesign --verify --strict "$app"
+          unzip -tq WolkaraRoue.zip
+          printf 'SDK: %s\nMode: %s\nPublic system trust roots: present and nonempty\n' "$sdk" "$mode" | tee build-verification.txt
           shasum -a 256 WolkaraForever-Duo-unsigned.ipa > WolkaraForever-Duo-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: WolkaraForever-Duo-unsigned
+          name: WolkaraForever-Duo-with-trust-roots
           path: |
             WolkaraForever-Duo-unsigned.ipa
             WolkaraForever-Duo-unsigned.ipa.sha256
             WolkaraRoue.zip
+            build-verification.txt
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
