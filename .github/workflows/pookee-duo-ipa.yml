@@ -1,0 +1,40 @@
+name: Build Pookee WolkaraForever IPA
+on:
+  push:
+    branches: [pookee-duo-ipa]
+    paths: ['.github/workflows/pookee-duo-ipa.yml']
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: pookee/wolkaraforever
+          ref: 1843b131216352b883a14c5b7ca76b022dc9b69c
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build unsigned External JIT IPA
+        env:
+          TOLKARA_SYSTEM_ROOTS: 'NO'
+        run: |
+          xcodebuild -version
+          wolkaraforever/tools/package_ipa.sh WolkaraForever-Duo-unsigned.ipa
+          unzip -t WolkaraForever-Duo-unsigned.ipa
+          shasum -a 256 WolkaraForever-Duo-unsigned.ipa > WolkaraForever-Duo-unsigned.ipa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WolkaraForever-Duo-unsigned
+          path: |
+            WolkaraForever-Duo-unsigned.ipa
+            WolkaraForever-Duo-unsigned.ipa.sha256
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-logs
+          path: logs/
+          if-no-files-found: ignore
