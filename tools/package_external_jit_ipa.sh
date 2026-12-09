@@ -11,20 +11,19 @@ case "$OUT" in
 esac
 cd "$(dirname "$0")/.."
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
-export TOLKARA_SYSTEM_ROOTS=NO
 
 mkdir -p logs build
 LOG="logs/ipa-stikdebug-$(date +%Y%m%d-%H%M%S).log"
 SYMROOT="$PWD/build/unsigned-stikdebug"
 
-# Do not embed credentials, phone pairing data, or runner system roots.
+# Include public macOS system trust roots for Battle.net TLS validation.
 TOLKARA_MODE=external-jit tools/generate.sh
 
 if ! xcodebuild -project Tolkara.xcodeproj -target WolkaraExternalJIT \
     -configuration Release -sdk iphoneos -arch arm64 \
     SYMROOT="$SYMROOT" \
     NATIVE_GUEST_SHIMS=GENERIC TOLKARA_MODE=external-jit \
-    TOLKARA_SYSTEM_ROOTS=NO \
+    TOLKARA_SYSTEM_ROOTS=YES \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
     build > "$LOG" 2>&1; then
   grep -E "(error:|BUILD FAILED)" "$LOG" | tail -50 || true
@@ -35,8 +34,9 @@ fi
 APP="$SYMROOT/Release-iphoneos/WolkaraExternalJIT.app"
 [ -d "$APP" ] || { echo "Expected app not found: $APP" >&2; exit 1; }
 
-if find "$APP" -name CompatibilityRootCertificates.plist -print -quit | grep -q .; then
-  echo "Refusing to package exported system roots" >&2
+ROOTS="$APP/CompatibilityRootCertificates.plist"
+if [ ! -s "$ROOTS" ] || ! /usr/libexec/PlistBuddy -c "Print :0" "$ROOTS" >/dev/null 2>&1; then
+  echo "Expected a nonempty public system trust root list" >&2
   exit 1
 fi
 if find "$APP" -name embedded.mobileprovision -print -quit | grep -q .; then
@@ -74,3 +74,4 @@ unzip -tq "$OUT" >/dev/null
 echo "Created $OUT"
 echo "This is an ad-hoc unsigned-for-distribution IPA. Re-sign using development"
 echo "signing that preserves get-task-allow, then configure StikDebug and LocalDevVPN."
+
