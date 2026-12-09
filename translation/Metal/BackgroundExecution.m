@@ -72,6 +72,11 @@ void AKInstallMetalBackgroundLifecycle(void) {
         [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) { AKSetGPUPaused(YES); }];
         [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) { AKSetGPUPaused(YES); }];
         [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(__unused NSNotification *note) { AKSetGPUPaused(NO); }];
+        // The scene can become active after a guest switch even when UIKit
+        // does not deliver another application-wide activation notification.
+        [center addObserverForName:UISceneDidActivateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if ([note.object isKindOfClass:UIWindowScene.class]) AKSetGPUPaused(NO);
+        }];
     });
 }
 static void AKSubmitMetalCommand(id<MTLCommandBuffer> command, SEL selector, IMP original) { @autoreleasepool {
