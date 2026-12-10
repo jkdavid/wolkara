@@ -173,6 +173,23 @@ jobs:
                // Whichever route prepared it: nothing attached, really executable.
           ARENA_PATCH
           git apply --check --directory=platform wolkaraforever/patches/0099-external-jit-clear-arena.patch
+      - name: Enable one minute of startup thread diagnostics
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("platform/runtime/NativeGuest.m")
+          source = path.read_text()
+          before = 'if([NSProcessInfo.processInfo.arguments containsObject:@"--sample-native"]) schedule_native_sample(mach_thread_self(),1);'
+          limit = 'if(number<360) schedule_native_sample(thread,number+1);'
+          assert source.count(before) == source.count(limit) == 1
+          updated = source.replace(before, 'schedule_native_sample(mach_thread_self(),1);').replace(limit, 'if(number<6) schedule_native_sample(thread,number+1);')
+          from difflib import unified_diff
+          patch = ''.join(unified_diff(source.splitlines(keepends=True), updated.splitlines(keepends=True),
+                                       fromfile='a/runtime/NativeGuest.m', tofile='b/runtime/NativeGuest.m'))
+          Path("wolkaraforever/patches/0100-startup-thread-samples.patch").write_text(patch)
+          PY
+          git apply --check --directory=platform wolkaraforever/patches/0100-startup-thread-samples.patch
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build unsigned External JIT IPA
@@ -204,7 +221,7 @@ jobs:
           shasum -a 256 WolkaraForever-Duo-unsigned.ipa > WolkaraForever-Duo-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: WolkaraForever-Duo-StikDebug
+          name: WolkaraForever-Duo-Startup-Diagnostics
           path: |
             WolkaraForever-Duo-unsigned.ipa
             WolkaraForever-Duo-unsigned.ipa.sha256
