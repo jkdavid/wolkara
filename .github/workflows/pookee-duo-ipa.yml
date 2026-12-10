@@ -207,6 +207,47 @@ jobs:
           Path("wolkaraforever/patches/0100-startup-thread-samples.patch").write_text(patch)
           PY
           git apply --check --directory=platform wolkaraforever/patches/0100-startup-thread-samples.patch
+      - name: Keep the host run loop responsive during game startup waits
+        run: |
+          python3 - <<'PY'
+          from difflib import unified_diff
+          from pathlib import Path
+
+          path = Path("platform/runtime/NativeGuest.m")
+          source = path.read_text()
+          wait = '''static int guest_cond_wait(pthread_cond_t *condition,pthread_mutex_t *mutex) {
+              WAIT_TRACE_CALL("pthread_cond_wait",condition,pthread_cond_wait(condition,mutex));
+          }'''
+          replacement = '''static double startup_condition_deadline;
+          static int guest_cond_wait(pthread_cond_t *condition,pthread_mutex_t *mutex) {
+              static _Thread_local bool pumping;
+              if (!pumping && pthread_main_np() && startup_condition_deadline > NSProcessInfo.processInfo.systemUptime) {
+                  // A timed slice returns with the mutex held. Pump only after
+                  // releasing it, then return a legal spurious wake so the
+                  // caller rechecks its predicate, including signals during the pump.
+                  const struct timespec slice = { .tv_nsec = 40 * 1000 * 1000 };
+                  int result = pthread_cond_timedwait_relative_np(condition, mutex, &slice);
+                  if (result != ETIMEDOUT) return result;
+                  result = pthread_mutex_unlock(mutex);
+                  if (result) return result;
+                  pumping = true;
+                  pump_shader_wait();
+                  pumping = false;
+                  return pthread_mutex_lock(mutex);
+              }
+              WAIT_TRACE_CALL("pthread_cond_wait",condition,pthread_cond_wait(condition,mutex));
+          }'''
+          hook = '    HOOK("__ulock_wait",guest_ulock_wait);'
+          main = '            startup_begin("the app is running its own startup",0);'
+          assert source.count(wait) == source.count(hook) == source.count(main) == 1
+          updated = source.replace(wait, replacement)
+          updated = updated.replace(hook, hook + '\n    HOOK("pthread_cond_wait",guest_cond_wait);')
+          updated = updated.replace(main, main + '\n            if (external) startup_condition_deadline = NSProcessInfo.processInfo.systemUptime + 90;')
+          patch = ''.join(unified_diff(source.splitlines(keepends=True), updated.splitlines(keepends=True),
+                                       fromfile='a/runtime/NativeGuest.m', tofile='b/runtime/NativeGuest.m', n=1))
+          Path("wolkaraforever/patches/0101-foreground-startup-condition-waits.patch").write_text(patch)
+          PY
+          git apply --check --directory=platform wolkaraforever/patches/0101-foreground-startup-condition-waits.patch
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build unsigned External JIT IPA
@@ -238,7 +279,7 @@ jobs:
           shasum -a 256 WolkaraForever-Duo-unsigned.ipa > WolkaraForever-Duo-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: WolkaraForever-Duo-Separate-Startup-Trace
+          name: WolkaraForever-Duo-Startup-Wait-Fix
           path: |
             WolkaraForever-Duo-unsigned.ipa
             WolkaraForever-Duo-unsigned.ipa.sha256
