@@ -183,7 +183,24 @@ jobs:
           before = 'if([NSProcessInfo.processInfo.arguments containsObject:@"--sample-native"]) schedule_native_sample(mach_thread_self(),1);'
           limit = 'if(number<360) schedule_native_sample(thread,number+1);'
           assert source.count(before) == source.count(limit) == 1
-          updated = source.replace(before, 'schedule_native_sample(mach_thread_self(),1);').replace(limit, 'if(number<6) schedule_native_sample(thread,number+1);')
+          startup = r'''
+          NSString *samplePath = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/startup-threads.log"];
+          startup_sample_log = fopen(samplePath.fileSystemRepresentation, "w");
+          if (startup_sample_log) {
+              setvbuf(startup_sample_log, NULL, _IOLBF, 0);
+              fprintf(startup_sample_log, "Sampler armed before WoW main\n");
+              schedule_native_sample(mach_thread_self(),1);
+          } else {
+              LOG("[native] startup sampler could not open file: %s\n", strerror(errno));
+          }
+          '''
+          updated = source.replace(before, startup.strip()).replace(limit, 'if(number<6) schedule_native_sample(thread,number+1);')
+          first = updated.index('static void sample_all_threads(')
+          last = updated.index('static NSBundle *guest_bundle;', first)
+          sampler = updated[first:last].replace('guest.log', 'startup_sample_log')
+          sampler = sampler.replace('LOG(', 'fprintf(startup_sample_log, ')
+          sampler = sampler.replace('        arm_thread_state64_t state={0}; mach_msg_type_number_t count=ARM_THREAD_STATE64_COUNT;', '        fprintf(startup_sample_log, "Sample %u started\\n", number);\n        arm_thread_state64_t state={0}; mach_msg_type_number_t count=ARM_THREAD_STATE64_COUNT;')
+          updated = updated[:first] + 'static FILE *startup_sample_log;\n' + sampler + updated[last:]
           from difflib import unified_diff
           patch = ''.join(unified_diff(source.splitlines(keepends=True), updated.splitlines(keepends=True),
                                        fromfile='a/runtime/NativeGuest.m', tofile='b/runtime/NativeGuest.m'))
@@ -221,7 +238,7 @@ jobs:
           shasum -a 256 WolkaraForever-Duo-unsigned.ipa > WolkaraForever-Duo-unsigned.ipa.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: WolkaraForever-Duo-Startup-Diagnostics
+          name: WolkaraForever-Duo-Separate-Startup-Trace
           path: |
             WolkaraForever-Duo-unsigned.ipa
             WolkaraForever-Duo-unsigned.ipa.sha256
